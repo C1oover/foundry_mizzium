@@ -1,0 +1,125 @@
+<div class="mizzium-wrapper">
+  <header class="mizzium-header">
+    <div class="mizzium-stat">
+      <span class="label">Check</span>
+      <strong>{{skillLabel}} {{arcanaMod}}</strong>
+    </div>
+    <div class="mizzium-slot-picker">
+      <label for="mizzium-slot-select">Spell Slot</label>
+      <select id="mizzium-slot-select" name="slotKey">
+        {{#if slots.length}}
+          {{#each slots}}
+            <option value="{{this.key}}" {{#if (eq this.key ../selectedSlotKey)}}selected{{/if}}>
+              {{this.label}}
+            </option>
+          {{/each}}
+        {{else}}
+          <option value="">No spell slots</option>
+        {{/if}}
+      </select>
+    </div>
+    <div class="mizzium-header-actions">
+      <button type="button" data-action="refresh" title="Refresh Spell Index">
+        <i class="fa-solid fa-rotate"></i>
+      </button>
+      {{#if tempCount}}
+        <button type="button" data-action="cleanup" title="Remove {{tempCount}} temporary spell(s)">
+          <i class="fa-solid fa-broom"></i> {{tempCount}}
+        </button>
+      {{/if}}
+    </div>
+  </header>
+
+  <section class="mizzium-filters">
+    <input type="search" name="search" value="{{filters.search}}" placeholder="Search spells..." />
+
+    <select name="level">
+      <option value="all" {{#if (eq filters.level "all")}}selected{{/if}}>All Levels</option>
+      {{#each levels}}
+        <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+      {{/each}}
+    </select>
+
+    <select name="classId">
+      <option value="actor" {{#if (eq filters.classId "actor")}}selected{{/if}}>My Classes</option>
+      <option value="all" {{#if (eq filters.classId "all")}}selected{{/if}}>All Classes</option>
+      {{#each actorClasses}}
+        <option value="{{this.id}}" {{#if (eq this.id ../filters.classId)}}selected{{/if}}>
+          {{this.name}}
+        </option>
+      {{/each}}
+    </select>
+
+    <label class="mizzium-check">
+      <input type="checkbox" name="hideKnown" {{#if filters.hideKnown}}checked{{/if}} />
+      Hide Known
+    </label>
+  </section>
+
+  <details class="mizzium-source-picker">
+    <summary>
+      <span>Sources ({{selectedSourceCount}} / {{sources.length}})</span>
+      <span class="mizzium-source-quick">
+        <button type="button" data-action="sourcesAll">All</button>
+        <button type="button" data-action="sourcesBrew">HB / 3P / UA</button>
+        <button type="button" data-action="sourcesNone">None</button>
+      </span>
+    </summary>
+    <div class="mizzium-source-grid">
+      {{#each sources}}
+        <label class="mizzium-source-chip">
+          <input type="checkbox"
+            data-action="toggleSource"
+            data-source="{{this.id}}"
+            {{#if this.checked}}checked{{/if}} />
+          <span>{{this.id}}</span>
+          {{#if this.badge}}
+            <span class="mizzium-badge cat-{{this.category}}">{{this.badge}}</span>
+          {{/if}}
+          <small>({{this.count}})</small>
+        </label>
+      {{/each}}
+    </div>
+  </details>
+
+  <ul class="mizzium-spell-list">
+    {{#each spells}}
+      <li class="mizzium-spell-row">
+        <img src="{{this.img}}" alt="{{this.name}}" />
+        <div class="mizzium-spell-info">
+          <div class="mizzium-spell-title">
+            <strong>{{this.name}}</strong>
+            {{#if this.catBadge}}
+              <span class="mizzium-badge cat-{{this.category}}">{{this.catBadge}}</span>
+            {{/if}}
+            {{#if this.isPlutonium}}
+              <span class="mizzium-badge" title="Plutonium / 5e.tools">5eT</span>
+            {{/if}}
+          </div>
+          <small>
+            {{this.levelLabel}}
+            {{#if this.source}} · {{this.source}}{{/if}}
+            {{#if this.classesText}} · {{this.classesText}}{{/if}}
+          </small>
+        </div>
+        <div class="mizzium-spell-dc">
+          DC {{this.dc}}
+        </div>
+        <button type="button" data-action="attempt"
+          data-uuid="{{this.uuid}}"
+          data-level="{{this.level}}"
+          {{#unless this.canCast}}disabled{{/unless}}>
+          Attempt
+        </button>
+      </li>
+    {{else}}
+      <li class="mizzium-empty">
+        No matching spells found. Try switching <em>My Classes</em> to <em>All Classes</em>, checking more Sources, or configuring 5e.tools JSON URLs in Module Settings.
+      </li>
+    {{/each}}
+  </ul>
+
+  <footer class="mizzium-footer">
+    Showing {{spells.length}} of {{totalMatches}} spells{{#if truncated}} (refine search to see more){{/if}}.
+  </footer>
+</div>

@@ -1,0 +1,50 @@
+{
+  "id": "mizzium-apparatus",
+  "title": "Mizzium Apparatus (Plutonium + 5e.tools Ready)",
+  "description": "Automates the Mizzium Apparatus and similar spell-improvisation items for D&D 5e. Supports official, partnered, prerelease, and homebrew sources via Plutonium, Quick Insert, compendiums, and 5e.tools JSON URLs.",
+  "version": "1.1.0",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "authors": [
+    {
+      "name": "Local Homebrew"
+    }
+  ],
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "styles": [
+    "styles/apparatus.css"
+  ],
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "relationships": {
+    "systems": [
+      {
+        "id": "dnd5e",
+        "type": "system",
+        "compatibility": {
+          "minimum": "4.0.0",
+          "verified": "6.1.2"
+        }
+      }
+    ],
+    "optional": [
+      {
+        "id": "plutonium",
+        "type": "module"
+      },
+      {
+        "id": "quick-insert",
+        "type": "module"
+      }
+    ]
+  }
+}

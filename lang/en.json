@@ -1,0 +1,77 @@
+{
+  "MIZZIUM": {
+    "Title": "Mizzium Apparatus",
+    "ButtonLabel": "Mizzium",
+    "ButtonTooltip": "Attempt to cast an unprepared spell using the Mizzium Apparatus",
+    "NoActor": "Please select a token or pass an actor to open the Mizzium Apparatus.",
+    "NoItem": "{name} does not have a valid Mizzium Apparatus (check equipped/attunement settings).",
+    "Settings": {
+      "ItemNames": {
+        "Name": "Trigger Item Names",
+        "Hint": "Comma-separated list of item names that enable this addon (case-insensitive). Works for homebrew equivalents too."
+      },
+      "RequireEquipped": {
+        "Name": "Require Equipped",
+        "Hint": "The trigger item must be equipped to use the apparatus."
+      },
+      "RequireAttuned": {
+        "Name": "Require Attuned",
+        "Hint": "The trigger item must be attuned (when the item requires attunement)."
+      },
+      "SpellSource": {
+        "Name": "Spell Source Mode",
+        "Hint": "Where to search for castable spells.",
+        "Choices": {
+          "all": "All (World + Compendiums + Dynamic + 5e.tools JSON)",
+          "world": "World Items Only",
+          "compendiums": "Compendiums Only",
+          "plutonium": "Plutonium / Dynamic / 5e.tools JSON Only"
+        }
+      },
+      "CompendiumPacks": {
+        "Name": "Compendium Pack Filter",
+        "Hint": "Optional comma-separated compendium IDs (e.g. world.plutonium-spells, dnd5e.spells). Leave blank to scan all Item compendiums."
+      },
+      "UseDynamicQuickInsert": {
+        "Name": "Include Dynamic Quick Insert Index",
+        "Hint": "Read dynamically indexed spells from Quick Insert (including Plutonium's official, partnered, prerelease, and homebrew indexes) without pre-importing."
+      },
+      "CustomJsonUrls": {
+        "Name": "5e.tools Homebrew / Partnered JSON URLs",
+        "Hint": "Comma- or newline-separated URLs or Data-relative paths to 5e.tools-format JSON files. Optional prefix: partnered|URL, homebrew|URL, or prerelease|URL."
+      },
+      "PartneredSources": {
+        "Name": "Partnered Source Codes",
+        "Hint": "Optional comma-separated source abbreviations to label as Partnered in the UI (e.g. TDCSR, GHPG, HWCS, BGG)."
+      },
+      "EnabledSources": {
+        "Name": "Default Enabled Sources",
+        "Hint": "Optional comma-separated source codes checked by default in the UI (e.g. PHB, XGE, TCE, XPHB). Leave blank for all."
+      },
+      "StrictClassFilter": {
+        "Name": "Default to Class Spell Lists",
+        "Hint": "Start the UI filtered to spells matching the actor's classes."
+      },
+      "AutoExpendSlot": {
+        "Name": "Automatically Expend Spell Slot",
+        "Hint": "Expend the chosen spell slot (or pact slot) after the Arcana check is rolled."
+      },
+      "CleanupOnRest": {
+        "Name": "Clean Up Temp Spells on Rest",
+        "Hint": "Automatically remove temporary spells created by the apparatus after a short or long rest."
+      },
+      "CheckAbility": {
+        "Name": "Check Ability",
+        "Hint": "Ability used for the check (RAW: int)."
+      },
+      "CheckSkill": {
+        "Name": "Check Skill",
+        "Hint": "Skill ID used for the check (RAW: arc)."
+      },
+      "MishapTable": {
+        "Name": "Mishap RollTable (Level {level})",
+        "Hint": "Optional RollTable UUID to draw from on a failed Level {level} cast. Leave blank to draw randomly from your eligible Level {level} spells."
+      }
+    }
+  }
+}

@@ -1,0 +1,242 @@
+.mizzium-apparatus .mizzium-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  height: 100%;
+  padding: 0.5rem;
+}
+
+.mizzium-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--color-border-light-primary, #7a7971);
+  border-radius: 6px;
+}
+
+.mizzium-stat {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.9rem;
+}
+
+.mizzium-stat .label {
+  font-size: 0.7rem;
+  opacity: 0.75;
+  text-transform: uppercase;
+}
+
+.mizzium-slot-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mizzium-header-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.mizzium-filters {
+  display: grid;
+  grid-template-columns: 1.5fr 0.9fr 0.9fr auto;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.mizzium-check {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.mizzium-source-picker {
+  border: 1px solid var(--color-border-light-tertiary, #b5b3a4);
+  border-radius: 5px;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.82rem;
+}
+
+.mizzium-source-picker summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+
+.mizzium-source-quick {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.mizzium-source-quick button {
+  font-size: 0.72rem;
+  padding: 0.05rem 0.4rem;
+}
+
+.mizzium-source-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+  max-height: 115px;
+  overflow-y: auto;
+}
+
+.mizzium-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--color-border-light-tertiary, #b5b3a4);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.mizzium-spell-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.mizzium-spell-row {
+  display: grid;
+  grid-template-columns: 34px 1fr auto auto;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--color-border-light-tertiary, #b5b3a4);
+  border-radius: 5px;
+}
+
+.mizzium-spell-row img {
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.mizzium-spell-title {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.mizzium-badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 0.05rem 0.3rem;
+  border-radius: 3px;
+  background: #4b5563;
+  color: #fff;
+}
+
+.mizzium-badge.cat-homebrew {
+  background: #7c3aed;
+}
+
+.mizzium-badge.cat-partnered {
+  background: #0284c7;
+}
+
+.mizzium-badge.cat-prerelease {
+  background: #b45309;
+}
+
+.mizzium-spell-info small {
+  opacity: 0.8;
+  display: block;
+}
+
+.mizzium-spell-dc {
+  font-weight: 700;
+  font-size: 0.85rem;
+  min-width: 48px;
+  text-align: center;
+}
+
+.mizzium-empty {
+  padding: 1.5rem;
+  text-align: center;
+  opacity: 0.8;
+}
+
+.mizzium-footer {
+  font-size: 0.78rem;
+  opacity: 0.75;
+  text-align: right;
+}
+
+.mizzium-sheet-btn {
+  margin-left: 0.4rem;
+  font-size: 0.8rem;
+  padding: 0.15rem 0.45rem;
+}
+
+.mizzium-chat {
+  border-radius: 6px;
+  padding: 0.55rem;
+  border-left: 4px solid #6b7280;
+}
+
+.mizzium-chat.success {
+  border-left-color: #16a34a;
+}
+
+.mizzium-chat.fail {
+  border-left-color: #dc2626;
+}
+
+.mizzium-chat header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+.mizzium-chat header img {
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.mizzium-chat header h3 {
+  margin: 0 0 0.15rem;
+  border: none;
+  font-size: 0.95rem;
+}
+
+.mizzium-chat header p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.mizzium-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  margin-bottom: 0.45rem;
+  opacity: 0.9;
+}
+
+.mizzium-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.mizzium-actions button {
+  flex: 1;
+  font-size: 0.82rem;
+}

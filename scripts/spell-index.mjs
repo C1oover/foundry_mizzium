@@ -14,11 +14,23 @@ const SCHOOL_MAP = {
   T: "trs"
 };
 
+function getQuickInsertSize() {
+  const idx = globalThis.QuickInsert?.searchLib?.index;
+  if (!idx) return 0;
+  if (typeof idx.getSize === "function") return idx.getSize();
+  const ev = idx.everything;
+  if (Array.isArray(ev)) return ev.length;
+  if (ev instanceof Map || ev instanceof Set) return ev.size;
+  if (ev && typeof ev === "object") return Object.keys(ev).length;
+  return 0;
+}
+
 function buildCacheKey() {
   return JSON.stringify({
     source: game.settings.get(MODULE_ID, "spellSource"),
     packs: game.settings.get(MODULE_ID, "compendiumPacks"),
     dynamicQI: game.settings.get(MODULE_ID, "useDynamicQuickInsert"),
+    qiSize: getQuickInsertSize(),
     customJson: game.settings.get(MODULE_ID, "customJsonUrls"),
     partnered: game.settings.get(MODULE_ID, "partneredSources")
   });
@@ -128,7 +140,7 @@ function buildFallbackItemData(entry) {
 
 /**
  * Resolve a spell document lazily when actually attempting/casting it.
- * Order: Quick Insert getter -> Foundry/Plutonium fromUuid -> Plutonium faux UUID -> 5e.tools JSON fallback.
+ * Order: Foundry/Plutonium fromUuid -> Dynamic Quick Insert getter -> Plutonium faux UUID -> 5e.tools JSON fallback.
  */
 export async function resolveSpellDoc(uuidOrEntry) {
   if (!uuidOrEntry) return null;
@@ -140,7 +152,7 @@ export async function resolveSpellDoc(uuidOrEntry) {
     const direct = await fromUuid(uuidOrEntry).catch(() => null);
     if (direct) return direct;
 
-    if (!_cache && String(uuidOrEntry).startsWith("mizzium-json:")) {
+    if (!_cache && (String(uuidOrEntry).startsWith("mizzium-json:") || String(uuidOrEntry).startsWith("mizzium-plut:"))) {
       await indexSpells();
     }
     entry = _cache?.find(s => s.uuid === uuidOrEntry) ?? null;
@@ -157,17 +169,17 @@ export async function resolveSpellDoc(uuidOrEntry) {
     }
   }
 
-  if (entry.uuid && !String(entry.uuid).startsWith("mizzium-json:")) {
+  if (entry.uuid && !String(entry.uuid).startsWith("mizzium-")) {
     const doc = await fromUuid(entry.uuid).catch(() => null);
     if (doc) return doc;
   }
 
   const plutFaux = game.modules.get("plutonium")?.api?.util?.uuidFauxCompendium;
-  if (plutFaux?.getCustomUuid && entry.name && entry.source) {
+  if (plutFaux?.getCustomUuid && (entry._uid || (entry.name && entry.source))) {
     try {
       const fauxUuid = plutFaux.getCustomUuid({
         tag: "spell",
-        text: `${entry.name}|${entry.source}`
+        text: entry._uid || `${entry.name}|${entry.source}`
       });
       if (fauxUuid) {
         const doc = await fromUuid(fauxUuid).catch(() => null);
@@ -185,19 +197,19 @@ export async function resolveSpellDoc(uuidOrEntry) {
   return null;
 }
 
-async function buildClassListMap() {
+async function buildClassListMap(uuidToName) {
   const byUuid = new Map();
   const byName = new Map();
 
-  const register = (classId, uuid, name) => {
+  const register = (classId, uuid) => {
     const id = String(classId).toLowerCase().trim();
-    if (!id) return;
-    if (uuid) {
-      if (!byUuid.has(uuid)) byUuid.set(uuid, new Set());
-      byUuid.get(uuid).add(id);
-    }
-    if (name) {
-      const key = String(name).toLowerCase().trim();
+    if (!id || !uuid) return;
+    if (!byUuid.has(uuid)) byUuid.set(uuid, new Set());
+    byUuid.get(uuid).add(id);
+
+    const resolvedName = uuidToName.get(uuid);
+    if (resolvedName) {
+      const key = resolvedName.toLowerCase().trim();
       if (!byName.has(key)) byName.set(key, new Set());
       byName.get(key).add(id);
     }
@@ -213,7 +225,7 @@ async function buildClassListMap() {
       for (const cls of classes) {
         const list = typeof registry.forType === "function" ? registry.forType("class", cls) : null;
         if (!list) continue;
-        for (const uuid of list.uuids ?? []) register(cls, uuid, null);
+        for (const uuid of list.uuids ?? []) register(cls, uuid);
       }
     } catch (err) {
       console.warn(`${MODULE_ID} | Could not read dnd5e.registry.spellLists:`, err);
@@ -225,7 +237,7 @@ async function buildClassListMap() {
       if (page.type !== "spells" || page.system?.type !== "class") continue;
       const clsId = page.system?.identifier;
       if (!clsId) continue;
-      for (const uuid of page.system?.spells ?? []) register(clsId, uuid, null);
+      for (const uuid of page.system?.spells ?? []) register(clsId, uuid);
     }
   };
 
@@ -284,57 +296,72 @@ function detectCategory(sourceCode, explicitCategory, partneredSet) {
   return explicitCategory || "official";
 }
 
+function isSrdEntry(entry) {
+  const src = (entry.source || "").toLowerCase();
+  return src.includes("srd") || String(entry.uuid ?? "").startsWith("Compendium.dnd5e.spells");
+}
+
 async function readQuickInsertSpells(pushSpell, partneredSet) {
   if (!game.settings.get(MODULE_ID, "useDynamicQuickInsert")) return;
   const qi = globalThis.QuickInsert;
-  if (!qi || typeof qi.search !== "function") return;
+  if (!qi) return;
 
-  try {
-    const results = qi.search("", item => {
-      if (!item) return false;
-      const docType = item.documentType ?? item.itemType ?? item.type;
-      if (docType && docType !== "Item" && docType !== "spell") return false;
-      return item.subType === "spell" || item.type === "spell" || item.tag === "spell";
-    }, 8000);
+  const plutFaux = game.modules.get("plutonium")?.api?.util?.uuidFauxCompendium;
+  const rawEverything = qi.searchLib?.index?.everything;
 
-    const plutFaux = game.modules.get("plutonium")?.api?.util?.uuidFauxCompendium;
+  let allItems = [];
+  if (Array.isArray(rawEverything)) allItems = rawEverything;
+  else if (rawEverything instanceof Map) allItems = [...rawEverything.values()];
+  else if (rawEverything instanceof Set) allItems = [...rawEverything];
+  else if (rawEverything && typeof rawEverything === "object") allItems = Object.values(rawEverything);
+  else if (typeof qi.search === "function") allItems = qi.search("", null, 8000).map(r => r.item ?? r);
 
-    for (const res of results ?? []) {
-      const item = res.item ?? res;
-      if (!item?.name) continue;
-      const uuid = item.uuid || item.id || null;
-      if (!uuid) continue;
+  for (const item of allItems) {
+    if (!item) continue;
 
-      let source = item.tagline || item.package || "Quick Insert";
-      let isPlutonium = false;
-      let category = "official";
-
-      if (plutFaux?.isCustomUuid?.(uuid)) {
-        isPlutonium = true;
-        const info = plutFaux.getCustomUuidInfo?.(uuid);
-        if (info?.text && info.text.includes("|")) {
-          source = info.text.split("|").pop().trim();
+    // 1. Plutonium dynamic entry shape (_tag: "spell", _name, _uid, _source, _extras.level)
+    if ((item._tag === "spell" || (item._page === "spells.html" && item._documentType === "Item")) && item._name) {
+      const uid = item._uid || `${item._name}|${item._source || "PHB"}`;
+      const src = item._source || (uid.includes("|") ? uid.split("|").pop().trim() : "Plutonium");
+      let uuid = null;
+      if (plutFaux?.getCustomUuid) {
+        try {
+          uuid = plutFaux.getCustomUuid({ tag: item._tag || "spell", text: uid });
+        } catch {
+          uuid = null;
         }
-        const tag = String(info?.tag ?? "").toLowerCase();
-        if (tag.includes("brew")) category = "homebrew";
-        else if (tag.includes("prerelease")) category = "prerelease";
       }
+      uuid = uuid || `mizzium-plut:${uid}`;
 
       pushSpell({
         uuid,
+        _uid: uid,
+        name: item._name,
+        img: item._img || "icons/svg/book.svg",
+        level: Number(item._extras?.level ?? 0),
+        school: item._extras?.school || "",
+        source: src,
+        category: detectCategory(src, "official", partneredSet),
+        plutoniumFlags: { source: src },
+        _getDoc: typeof item.get === "function" ? () => item.get() : null
+      });
+      continue;
+    }
+
+    // 2. Native Quick Insert compendium item shape (subType: "spell")
+    if (item.subType === "spell" && item.name && item.uuid) {
+      pushSpell({
+        uuid: item.uuid,
         name: item.name,
-        img: item.img || item.icon || "icons/svg/book.svg",
-        level: Number(item.level ?? item.system?.level ?? 0),
-        school: item.school || item.system?.school || "",
-        source,
-        category: detectCategory(source, category, partneredSet),
+        img: item.img || "icons/svg/book.svg",
+        level: Number(item.system?.level ?? 0),
+        school: item.system?.school || "",
+        source: normalizeSource(item.system?.source, item.packageName || item.package || "Compendium"),
+        category: "official",
         sourceClass: item.system?.sourceClass ?? "",
-        plutoniumFlags: isPlutonium ? { source } : null,
         _getDoc: typeof item.get === "function" ? () => item.get() : null
       });
     }
-  } catch (err) {
-    console.warn(`${MODULE_ID} | Could not query QuickInsert index:`, err);
   }
 }
 
@@ -364,6 +391,7 @@ async function readCustom5eToolsJson(pushSpell, partneredSet) {
 
         pushSpell({
           uuid: `mizzium-json:${rawSrc}|${raw.name}`,
+          _uid: `${raw.name}|${rawSrc}`,
           name: raw.name,
           img: raw.foundryImg || "icons/svg/book.svg",
           level: Number(raw.level ?? 0),
@@ -389,18 +417,41 @@ export async function indexSpells({ force = false } = {}) {
   const packFilter = parseListSetting("compendiumPacks");
   const partneredSet = new Set(parseListSetting("partneredSources", { lowercase: true }));
 
-  const classMap = await buildClassListMap();
-  const seen = new Set();
-  const results = [];
+  const uuidToName = new Map();
+  const packIndexes = [];
+
+  for (const item of game.items) {
+    if (item.type === "spell") uuidToName.set(item.uuid, item.name);
+  }
+
+  for (const pack of game.packs) {
+    if (pack.documentName !== "Item") continue;
+    try {
+      const index = await pack.getIndex({
+        fields: ["type", "system.level", "system.school", "system.sourceClass", "system.source", "flags.plutonium"]
+      });
+      for (const entry of index) {
+        if (entry.type !== "spell") continue;
+        const u = entry.uuid || `Compendium.${pack.collection}.Item.${entry._id}`;
+        uuidToName.set(u, entry.name);
+      }
+      if (!packFilter.length || packFilter.includes(pack.collection)) {
+        packIndexes.push({ pack, index });
+      }
+    } catch (err) {
+      console.warn(`${MODULE_ID} | Failed indexing pack ${pack.collection}:`, err);
+    }
+  }
+
+  const classMap = await buildClassListMap(uuidToName);
+  const seenMap = new Map();
+  const nonSrdNameLvl = new Set();
 
   const pushSpell = (raw) => {
     const src = normalizeSource(raw.source, "Other");
-    const dedupeKey = `${raw.name.toLowerCase().trim()}|${raw.level}|${src.toLowerCase()}`;
-    if (seen.has(dedupeKey)) return;
-    seen.add(dedupeKey);
-
-    results.push({
+    const entry = {
       uuid: raw.uuid,
+      _uid: raw._uid ?? null,
       name: raw.name,
       img: raw.img || "icons/svg/book.svg",
       level: Number(raw.level ?? 0),
@@ -411,7 +462,16 @@ export async function indexSpells({ force = false } = {}) {
       classes: extractClassesFromSpell(raw, classMap),
       _getDoc: raw._getDoc ?? null,
       _raw5e: raw._raw5e ?? null
-    });
+    };
+
+    const nameLvl = `${raw.name.toLowerCase().trim()}|${entry.level}`;
+    if (!isSrdEntry(entry)) {
+      nonSrdNameLvl.add(nameLvl);
+      seenMap.delete(`${nameLvl}|__srd__`);
+      seenMap.set(`${nameLvl}|${src.toLowerCase()}`, entry);
+    } else if (!nonSrdNameLvl.has(nameLvl)) {
+      seenMap.set(`${nameLvl}|__srd__`, entry);
+    }
   };
 
   if (sourceMode === "all" || sourceMode === "world" || sourceMode === "plutonium") {
@@ -435,33 +495,23 @@ export async function indexSpells({ force = false } = {}) {
   }
 
   if (sourceMode === "all" || sourceMode === "compendiums" || sourceMode === "plutonium") {
-    for (const pack of game.packs) {
-      if (pack.documentName !== "Item") continue;
-      if (packFilter.length && !packFilter.includes(pack.collection)) continue;
-
-      try {
-        const index = await pack.getIndex({
-          fields: ["type", "system.level", "system.school", "system.sourceClass", "system.source", "flags.plutonium"]
+    for (const { pack, index } of packIndexes) {
+      for (const entry of index) {
+        if (entry.type !== "spell") continue;
+        const plut = entry.flags?.plutonium;
+        if (sourceMode === "plutonium" && !plut) continue;
+        const src = normalizeSource(entry.system?.source, pack.metadata?.label || pack.collection);
+        pushSpell({
+          uuid: entry.uuid || `Compendium.${pack.collection}.Item.${entry._id}`,
+          name: entry.name,
+          img: entry.img,
+          level: entry.system?.level ?? 0,
+          school: entry.system?.school ?? "",
+          source: src,
+          category: plut?.brew ? "homebrew" : detectCategory(src, "official", partneredSet),
+          sourceClass: entry.system?.sourceClass ?? "",
+          plutoniumFlags: plut
         });
-        for (const entry of index) {
-          if (entry.type !== "spell") continue;
-          const plut = entry.flags?.plutonium;
-          if (sourceMode === "plutonium" && !plut) continue;
-          const src = normalizeSource(entry.system?.source, pack.metadata?.label || pack.collection);
-          pushSpell({
-            uuid: entry.uuid || `Compendium.${pack.collection}.Item.${entry._id}`,
-            name: entry.name,
-            img: entry.img,
-            level: entry.system?.level ?? 0,
-            school: entry.system?.school ?? "",
-            source: src,
-            category: plut?.brew ? "homebrew" : detectCategory(src, "official", partneredSet),
-            sourceClass: entry.system?.sourceClass ?? "",
-            plutoniumFlags: plut
-          });
-        }
-      } catch (err) {
-        console.warn(`${MODULE_ID} | Failed indexing pack ${pack.collection}:`, err);
       }
     }
   }
@@ -471,6 +521,7 @@ export async function indexSpells({ force = false } = {}) {
     await readCustom5eToolsJson(pushSpell, partneredSet);
   }
 
+  const results = [...seenMap.values()];
   results.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name) || a.source.localeCompare(b.source));
   _cache = results;
   _cacheKey = key;

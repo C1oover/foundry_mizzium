@@ -1,0 +1,112 @@
+name: Publish Foundry Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (leave blank to use v<version> from module.json)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate module directory
+        id: locate
+        run: |
+          if [ -f "module.json" ]; then
+            echo "mod_dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "mizzium-apparatus/module.json" ]; then
+            echo "mod_dir=mizzium-apparatus" >> "$GITHUB_OUTPUT"
+          else
+            echo "ERROR: Could not find module.json at repo root or in mizzium-apparatus/" >&2
+            exit 1
+          fi
+
+      - name: Determine release tag & version
+        id: meta
+        env:
+          MOD_DIR: ${{ steps.locate.outputs.mod_dir }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            RAW_VER="$(jq -r '.version' "$MOD_DIR/module.json")"
+            TAG="v${RAW_VER#v}"
+          fi
+          VERSION="${TAG#v}"
+          MOD_ID="$(jq -r '.id' "$MOD_DIR/module.json")"
+          ZIP_NAME="${MOD_ID}.zip"
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "mod_id=$MOD_ID" >> "$GITHUB_OUTPUT"
+          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
+          echo "Building $ZIP_NAME for tag $TAG (version $VERSION)"
+
+      - name: Package module.json and zip
+        env:
+          MOD_DIR: ${{ steps.locate.outputs.mod_dir }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          MOD_ID: ${{ steps.meta.outputs.mod_id }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          DIST="dist"
+          STAGE="$DIST/$MOD_ID"
+          rm -rf "$DIST"
+          mkdir -p "$STAGE"
+
+          # Copy only Foundry module files/folders (skips .git, .github, README, build scripts, etc.)
+          for item in lang scripts templates styles assets packs LICENSE README.md; do
+            if [ -e "$MOD_DIR/$item" ]; then
+              cp -r "$MOD_DIR/$item" "$STAGE/"
+            fi
+          done
+
+          # Stamp matching version and release URLs into module.json
+          jq \
+            --arg ver "$VERSION" \
+            --arg url "https://github.com/${GITHUB_REPOSITORY}" \
+            --arg manifest "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/module.json" \
+            --arg download "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ZIP_NAME}" \
+            '.version = $ver | .url = $url | .manifest = $manifest | .download = $download' \
+            "$MOD_DIR/module.json" > "$STAGE/module.json"
+
+          # Keep a standalone copy of the exact same module.json for the Release asset
+          cp "$STAGE/module.json" "$DIST/module.json"
+
+          # Build zip with top-level <module-id>/ folder
+          (cd "$DIST" && zip -r "$ZIP_NAME" "$MOD_ID" >/dev/null)
+          ls -lh "$DIST"
+
+      - name: Create or update GitHub Release
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing release $TAG..."
+            gh release upload "$TAG" "dist/module.json" "dist/${ZIP_NAME}" --clobber
+          else
+            echo "Creating release $TAG..."
+            gh release create "$TAG" "dist/module.json" "dist/${ZIP_NAME}" \
+              --title "$TAG" \
+              --generate-notes
+          fi

@@ -1,5 +1,13 @@
 import { MODULE_ID, getActorSpellcastingClasses, parseListSetting } from "./settings.mjs";
-import { indexSpells, invalidateSpellCache, getUniqueSources, resolveSpellDoc } from "./spell-index.mjs";
+import {
+  indexSpells,
+  invalidateSpellCache,
+  getUniqueSources,
+  isValidSpellDoc,
+  getSpellMeta,
+  resolveSpellDoc,
+  importPlutoniumSpellToActor
+} from "./spell-index.mjs";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
@@ -57,14 +65,36 @@ function categoryBadge(cat) {
   return "";
 }
 
+function pickBestClassId(actor, spellClasses = [], preferredId = "") {
+  const casters = Object.entries(actor.classes ?? {})
+    .filter(([, item]) => (item.system?.spellcasting?.progression ?? "none") !== "none")
+    .map(([id, item]) => {
+      const ability = item.system?.spellcasting?.ability || actor.system?.attributes?.spellcasting || "int";
+      const mod = Number(actor.system?.abilities?.[ability]?.mod ?? 0);
+      return { id: id.toLowerCase(), mod };
+    });
+
+  if (!casters.length) return "";
+  if (preferredId && preferredId !== "all" && preferredId !== "actor") {
+    const match = casters.find(c => c.id === preferredId.toLowerCase());
+    if (match) return match.id;
+  }
+
+  const allowed = new Set(spellClasses.map(c => c.toLowerCase()));
+  const eligible = allowed.size ? casters.filter(c => allowed.has(c.id)) : casters;
+  const pool = eligible.length ? eligible : casters;
+  pool.sort((a, b) => b.mod - a.mod);
+  return pool[0]?.id ?? "";
+}
+
 export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, classId = "", allowedSources = null }) {
-  const spellDoc = await resolveSpellDoc(spellUuid);
-  if (!spellDoc) {
-    ui.notifications.error("Could not load selected spell document.");
+  const spellMeta = await getSpellMeta(spellUuid);
+  if (!spellMeta || !spellMeta.name) {
+    ui.notifications.error("Could not load selected spell metadata.");
     return null;
   }
 
-  const spellLevel = Number(spellDoc.system?.level ?? 0);
+  const spellLevel = Number(spellMeta.level ?? 0);
   const autoExpend = game.settings.get(MODULE_ID, "autoExpendSlot");
   const ability = game.settings.get(MODULE_ID, "checkAbility") || "int";
   const skill = game.settings.get(MODULE_ID, "checkSkill") || "arc";
@@ -82,7 +112,7 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
     }
 
     if (!slotData || slotData.level < spellLevel) {
-      ui.notifications.warn("No matching spell slot level selected.");
+      ui.notifications.warn(`No Level ${spellLevel}+ spell slot selected for ${spellMeta.name}.`);
       return null;
     }
     if (slotData.value <= 0) {
@@ -102,11 +132,16 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
       { configure: true },
       {
         data: {
-          flavor: `Mizzium Apparatus — ${skill.toUpperCase()} (${ability.toUpperCase()}) DC ${dc} for ${spellDoc.name}`
+          flavor: `Mizzium Apparatus — ${skill.toUpperCase()} (${ability.toUpperCase()}) DC ${dc} for ${spellMeta.name}`
         }
       }
     );
-    roll = Array.isArray(result) ? result[0] : result;
+    const first = Array.isArray(result) ? result[0] : result;
+    roll = typeof first?.total === "number"
+      ? first
+      : (typeof first?.rolls?.[0]?.total === "number"
+        ? first.rolls[0]
+        : (typeof result?.rolls?.[0]?.total === "number" ? result.rolls[0] : null));
   } catch (err) {
     console.warn(`${MODULE_ID} | Skill roll error or canceled:`, err);
     return null;
@@ -121,16 +156,17 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
 
   const success = roll.total >= dc;
   const escape = foundry.utils.escapeHTML;
-  const castUuid = spellDoc.uuid || spellUuid;
+  const castUuid = spellMeta.uuid || spellUuid;
+  const resolvedClassId = pickBestClassId(actor, spellMeta.classes ?? [], classId);
 
   if (success) {
     const content = `
       <div class="mizzium-chat success">
         <header>
-          <img src="${escape(spellDoc.img || "icons/svg/book.svg")}" alt="" />
+          <img src="${escape(spellMeta.img || "icons/svg/book.svg")}" alt="" />
           <div>
             <h3>Mizzium Apparatus — Success!</h3>
-            <p>${escape(actor.name)} channels <strong>${escape(spellDoc.name)}</strong> (${escape(slotLabel)}).</p>
+            <p>${escape(actor.name)} channels <strong>${escape(spellMeta.name)}</strong> (${escape(slotLabel)}).</p>
           </div>
         </header>
         <div class="mizzium-meta">
@@ -142,8 +178,8 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
             data-actor-uuid="${escape(actor.uuid)}"
             data-spell-uuid="${escape(castUuid)}"
             data-slot-level="${slotLevel}"
-            data-class-id="${escape(classId)}">
-            <i class="fa-solid fa-wand-sparkles"></i> Cast ${escape(spellDoc.name)}
+            data-class-id="${escape(resolvedClassId)}">
+            <i class="fa-solid fa-wand-sparkles"></i> Cast ${escape(spellMeta.name)}
           </button>
           <button type="button" data-mizzium-action="cleanup"
             data-actor-uuid="${escape(actor.uuid)}">
@@ -156,17 +192,17 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
       speaker: ChatMessage.getSpeaker({ actor }),
       content
     });
-    return { success: true, roll, dc, spell: spellDoc };
+    return { success: true, roll, dc, spell: spellMeta };
   }
 
   if (slotLevel === 0) {
     const content = `
       <div class="mizzium-chat fail">
         <header>
-          <img src="${escape(spellDoc.img || "icons/svg/book.svg")}" alt="" />
+          <img src="${escape(spellMeta.img || "icons/svg/book.svg")}" alt="" />
           <div>
             <h3>Mizzium Apparatus — Fizzle</h3>
-            <p>${escape(actor.name)} failed to channel <strong>${escape(spellDoc.name)}</strong>. The cantrip has no effect.</p>
+            <p>${escape(actor.name)} failed to channel <strong>${escape(spellMeta.name)}</strong>. The cantrip has no effect.</p>
           </div>
         </header>
         <div class="mizzium-meta">
@@ -179,8 +215,7 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
 
   const tableLevel = Math.min(slotLevel, 5);
   const tableUuid = game.settings.get(MODULE_ID, `mishapTable${tableLevel}`).trim();
-  let mishapSpell = null;
-  let mishapUuid = "";
+  let mishapMeta = null;
   let mishapText = "";
 
   if (tableUuid) {
@@ -196,11 +231,8 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
               ? `Compendium.${result.documentCollection}.Item.${result.documentId}`
               : null);
           if (targetUuid) {
-            const doc = await resolveSpellDoc(targetUuid);
-            if (doc?.type === "spell") {
-              mishapSpell = doc;
-              mishapUuid = doc.uuid || targetUuid;
-            }
+            const meta = await getSpellMeta(targetUuid);
+            if (meta?.name) mishapMeta = meta;
           }
         }
       }
@@ -209,7 +241,7 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
     }
   }
 
-  if (!mishapSpell && !mishapText) {
+  if (!mishapMeta && !mishapText) {
     const allSpells = await indexSpells();
     let pool = allSpells.filter(s => s.level === tableLevel);
     if (allowedSources instanceof Set && allowedSources.size > 0) {
@@ -217,17 +249,16 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
       if (filtered.length) pool = filtered;
     }
     if (pool.length) {
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      mishapSpell = await resolveSpellDoc(pick);
-      mishapUuid = mishapSpell?.uuid || pick.uuid;
-      mishapText = pick.name;
+      mishapMeta = pool[Math.floor(Math.random() * pool.length)];
+      mishapText = mishapMeta.name;
     } else {
       mishapText = `No Level ${tableLevel} mishap table or spells found.`;
     }
   }
 
-  const displayName = mishapSpell?.name || mishapText;
-  const displayImg = mishapSpell?.img || "icons/svg/explosion.svg";
+  const displayName = mishapMeta?.name || mishapText;
+  const displayImg = mishapMeta?.img || "icons/svg/explosion.svg";
+  const mishapClassId = mishapMeta ? pickBestClassId(actor, mishapMeta.classes ?? [], classId) : resolvedClassId;
 
   const content = `
     <div class="mizzium-chat fail">
@@ -235,7 +266,7 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
         <img src="${escape(displayImg)}" alt="" />
         <div>
           <h3>Mizzium Apparatus — Surge!</h3>
-          <p>${escape(actor.name)} failed to cast <strong>${escape(spellDoc.name)}</strong> (${escape(slotLabel)}). Instead, they cast <strong>${escape(displayName)}</strong>!</p>
+          <p>${escape(actor.name)} failed to cast <strong>${escape(spellMeta.name)}</strong> (${escape(slotLabel)}). Instead, they cast <strong>${escape(displayName)}</strong>!</p>
         </div>
       </header>
       <div class="mizzium-meta">
@@ -243,13 +274,13 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
         <span><strong>Mishap Tier:</strong> Level ${tableLevel}</span>
       </div>
       <div class="mizzium-actions">
-        ${mishapSpell ? `
+        ${mishapMeta ? `
           <button type="button" data-mizzium-action="cast"
             data-actor-uuid="${escape(actor.uuid)}"
-            data-spell-uuid="${escape(mishapUuid)}"
+            data-spell-uuid="${escape(mishapMeta.uuid)}"
             data-slot-level="${slotLevel}"
-            data-class-id="${escape(classId)}">
-            <i class="fa-solid fa-bolt"></i> Cast ${escape(mishapSpell.name)}
+            data-class-id="${escape(mishapClassId)}">
+            <i class="fa-solid fa-bolt"></i> Cast ${escape(mishapMeta.name)}
           </button>` : ""}
         <button type="button" data-mizzium-action="cleanup"
           data-actor-uuid="${escape(actor.uuid)}">
@@ -259,14 +290,13 @@ export async function attemptMizziumCast({ actor, spellUuid, slotKey = null, cla
     </div>`;
 
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor }), content });
-  return { success: false, roll, dc, mishap: mishapSpell || mishapText };
+  return { success: false, roll, dc, mishap: mishapMeta || mishapText };
 }
 
 export async function castTemporarySpell({ actorUuid, spellUuid, slotLevel = 0, classId = "" }) {
   const actor = await fromUuid(actorUuid);
-  const spellDoc = await resolveSpellDoc(spellUuid);
-  if (!actor || !spellDoc) {
-    ui.notifications.error("Actor or spell could not be found.");
+  if (!actor) {
+    ui.notifications.error("Actor could not be found.");
     return;
   }
   if (!actor.isOwner && !game.user.isGM) {
@@ -274,23 +304,59 @@ export async function castTemporarySpell({ actorUuid, spellUuid, slotLevel = 0, 
     return;
   }
 
-  const data = typeof spellDoc.toObject === "function"
-    ? spellDoc.toObject()
-    : foundry.utils.deepClone(spellDoc);
+  let spellDoc = await resolveSpellDoc(spellUuid);
+  let tempItem = null;
 
-  delete data._id;
-  data.flags = foundry.utils.mergeObject(data.flags ?? {}, {
-    [MODULE_ID]: { temporary: true, castAt: Date.now() }
-  });
-  if (classId && data.system) {
-    data.system.sourceClass = classId;
-  }
-  if (data.system?.preparation && typeof data.system.preparation === "object") {
-    data.system.preparation.mode = "always";
-    data.system.preparation.prepared = true;
+  // For Plutonium dynamic spells (where fromUuid only gives a tooltip stub), import via Plutonium's API
+  if (!isValidSpellDoc(spellDoc)) {
+    const imported = await importPlutoniumSpellToActor(spellUuid, actor);
+    if (isValidSpellDoc(imported)) {
+      if (imported.parent?.id === actor.id) {
+        const updates = {
+          [`flags.${MODULE_ID}`]: { temporary: true, castAt: Date.now() }
+        };
+        if (classId) updates["system.sourceClass"] = classId;
+        if (imported.system?.preparation && typeof imported.system.preparation === "object") {
+          updates["system.preparation.mode"] = "always";
+          updates["system.preparation.prepared"] = true;
+        }
+        await imported.update(updates);
+        tempItem = imported;
+      } else {
+        spellDoc = imported;
+      }
+    }
   }
 
-  const [tempItem] = await actor.createEmbeddedDocuments("Item", [data]);
+  if (!tempItem) {
+    if (!isValidSpellDoc(spellDoc)) {
+      const meta = await getSpellMeta(spellUuid);
+      ui.notifications.warn(
+        `Could not auto-import "${meta?.name ?? spellUuid}". Import that spell book into a Compendium (or add its 5e.tools JSON URL) for one-click casting.`
+      );
+      return;
+    }
+
+    const data = typeof spellDoc.toObject === "function"
+      ? spellDoc.toObject()
+      : foundry.utils.deepClone(spellDoc);
+
+    delete data._id;
+    data.flags = foundry.utils.mergeObject(data.flags ?? {}, {
+      [MODULE_ID]: { temporary: true, castAt: Date.now() }
+    });
+    if (classId && data.system) {
+      data.system.sourceClass = classId;
+    }
+    if (data.system?.preparation && typeof data.system.preparation === "object") {
+      data.system.preparation.mode = "always";
+      data.system.preparation.prepared = true;
+    }
+
+    const created = await actor.createEmbeddedDocuments("Item", [data]);
+    tempItem = created?.[0] ?? null;
+  }
+
   if (!tempItem) return;
 
   try {
@@ -372,7 +438,7 @@ export class MizziumApparatusApp extends HandlebarsApplicationMixin(ApplicationV
 
   async _prepareContext() {
     const allSpells = await indexSpells();
-    const actorClasses = getActorSpellcastingClasses(this.actor);
+    const actorClasses = getActorSpellcastingClasses(this.actor).filter(c => c.isCaster);
     const actorClassIds = new Set(actorClasses.map(c => c.id));
     const slots = getAvailableSlots(this.actor);
     const knownNames = getActorKnownSpellNames(this.actor);
@@ -489,9 +555,8 @@ export class MizziumApparatusApp extends HandlebarsApplicationMixin(ApplicationV
   static async #onAttemptCast(event, target) {
     const spellUuid = target.dataset.uuid;
     const spellLevel = Number(target.dataset.level ?? 0);
-    const classId = this.filters.classId !== "all" && this.filters.classId !== "actor"
-      ? this.filters.classId
-      : (getActorSpellcastingClasses(this.actor)[0]?.id ?? "");
+    const meta = await getSpellMeta(spellUuid);
+    const classId = pickBestClassId(this.actor, meta?.classes ?? [], this.filters.classId);
 
     await attemptMizziumCast({
       actor: this.actor,

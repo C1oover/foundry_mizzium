@@ -2,7 +2,7 @@
   "id": "mizzium-apparatus",
   "title": "Mizzium Apparatus",
   "description": "Automates the Mizzium Apparatus and similar spell-improvisation items for D&D 5e. Supports official, partnered, prerelease, and homebrew sources via Plutonium, Quick Insert, compendiums, and 5e.tools JSON URLs.",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "compatibility": {
     "minimum": "13",
     "verified": "14"

@@ -14,6 +14,17 @@ const SCHOOL_MAP = {
   T: "trs"
 };
 
+export function isValidSpellDoc(doc) {
+  return Boolean(
+    doc
+    && typeof doc === "object"
+    && !Array.isArray(doc)
+    && typeof doc.name === "string"
+    && doc.name.length > 0
+    && doc.system
+  );
+}
+
 function getQuickInsertSize() {
   const idx = globalThis.QuickInsert?.searchLib?.index;
   if (!idx) return 0;
@@ -138,60 +149,136 @@ function buildFallbackItemData(entry) {
   };
 }
 
+function isPlutoniumFauxUuid(uuid) {
+  if (!uuid || typeof uuid !== "string") return false;
+  if (uuid.startsWith("Compendium.plutonium-faux-id--")) return true;
+  return Boolean(game.modules.get("plutonium")?.api?.util?.uuidFauxCompendium?.isCustomUuid?.(uuid));
+}
+
 /**
- * Resolve a spell document lazily when actually attempting/casting it.
- * Order: Foundry/Plutonium fromUuid -> Dynamic Quick Insert getter -> Plutonium faux UUID -> 5e.tools JSON fallback.
+ * Look up cached spell metadata by UUID or entry object (survives F5 reloads for Plutonium/JSON UUIDs).
+ */
+export async function getSpellMeta(uuidOrEntry) {
+  if (!uuidOrEntry) return null;
+  if (typeof uuidOrEntry === "object" && uuidOrEntry.name && uuidOrEntry.level !== undefined) {
+    return uuidOrEntry;
+  }
+
+  const uuid = String(uuidOrEntry);
+  if (!_cache) await indexSpells();
+  const cached = _cache?.find(s => s.uuid === uuid);
+  if (cached) return cached;
+
+  // Recover name/source from a Plutonium faux UUID even if cache didn't contain it
+  const plutFaux = game.modules.get("plutonium")?.api?.util?.uuidFauxCompendium;
+  if (plutFaux?.isCustomUuid?.(uuid)) {
+    const info = plutFaux.getCustomUuidInfo?.(uuid);
+    if (info?.text) {
+      const [rawName, rawSource] = info.text.split("|").map(s => s.trim());
+      const byUid = _cache?.find(s => s._uid?.toLowerCase() === info.text.toLowerCase());
+      if (byUid) return byUid;
+      if (rawName) {
+        const byName = _cache?.find(
+          s => s.name.toLowerCase() === rawName.toLowerCase()
+            && (!rawSource || s.source.toLowerCase() === rawSource.toLowerCase())
+        );
+        if (byName) return byName;
+        return {
+          uuid,
+          _uid: info.text,
+          name: rawName,
+          source: rawSource || "Plutonium",
+          level: 0,
+          img: "icons/svg/book.svg",
+          classes: [],
+          isPlutonium: true
+        };
+      }
+    }
+  }
+
+  // Real Foundry World / Compendium document
+  if (!isPlutoniumFauxUuid(uuid) && !uuid.startsWith("mizzium-")) {
+    const doc = await fromUuid(uuid).catch(() => null);
+    if (isValidSpellDoc(doc)) {
+      return {
+        uuid: doc.uuid || uuid,
+        name: doc.name,
+        img: doc.img || "icons/svg/book.svg",
+        level: Number(doc.system?.level ?? 0),
+        school: doc.system?.school ?? "",
+        source: normalizeSource(doc.system?.source, "World"),
+        classes: doc.system?.sourceClass ? [doc.system.sourceClass.toLowerCase()] : [],
+        isPlutonium: Boolean(doc.flags?.plutonium)
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolve a real Foundry Item5e spell document (or fallback 5e.tools JSON Item data).
+ * Strictly rejects Plutonium's `{ richTooltip }` stub object.
  */
 export async function resolveSpellDoc(uuidOrEntry) {
   if (!uuidOrEntry) return null;
 
-  let entry = null;
-  if (typeof uuidOrEntry === "object") {
-    entry = uuidOrEntry;
-  } else {
+  if (typeof uuidOrEntry === "string" && !isPlutoniumFauxUuid(uuidOrEntry) && !uuidOrEntry.startsWith("mizzium-")) {
     const direct = await fromUuid(uuidOrEntry).catch(() => null);
-    if (direct) return direct;
-
-    if (!_cache && (String(uuidOrEntry).startsWith("mizzium-json:") || String(uuidOrEntry).startsWith("mizzium-plut:"))) {
-      await indexSpells();
-    }
-    entry = _cache?.find(s => s.uuid === uuidOrEntry) ?? null;
+    if (isValidSpellDoc(direct)) return direct;
   }
 
+  const entry = await getSpellMeta(uuidOrEntry);
   if (!entry) return null;
 
   if (typeof entry._getDoc === "function") {
     try {
       const doc = await entry._getDoc();
-      if (doc) return doc;
+      if (isValidSpellDoc(doc)) return doc;
     } catch (err) {
       console.warn(`${MODULE_ID} | Dynamic getter failed:`, err);
     }
   }
 
-  if (entry.uuid && !String(entry.uuid).startsWith("mizzium-")) {
+  if (entry.uuid && !isPlutoniumFauxUuid(entry.uuid) && !String(entry.uuid).startsWith("mizzium-")) {
     const doc = await fromUuid(entry.uuid).catch(() => null);
-    if (doc) return doc;
-  }
-
-  const plutFaux = game.modules.get("plutonium")?.api?.util?.uuidFauxCompendium;
-  if (plutFaux?.getCustomUuid && (entry._uid || (entry.name && entry.source))) {
-    try {
-      const fauxUuid = plutFaux.getCustomUuid({
-        tag: "spell",
-        text: entry._uid || `${entry.name}|${entry.source}`
-      });
-      if (fauxUuid) {
-        const doc = await fromUuid(fauxUuid).catch(() => null);
-        if (doc) return doc;
-      }
-    } catch (err) {
-      console.warn(`${MODULE_ID} | Plutonium faux UUID failed for ${entry.name}|${entry.source}:`, err);
-    }
+    if (isValidSpellDoc(doc)) return doc;
   }
 
   if (entry._raw5e) {
     return buildFallbackItemData(entry);
+  }
+
+  return null;
+}
+
+/**
+ * Import a Plutonium spell directly onto an actor via Plutonium's public importer API.
+ * Returns the newly created Item5e document or null.
+ */
+export async function importPlutoniumSpellToActor(uuidOrEntry, actor) {
+  const api = game.modules.get("plutonium")?.api;
+  const pImportEntry = api?.importer?.spell?.pImportEntry;
+  const ImportOpts = api?.importer?.ImportOpts;
+  if (!pImportEntry || !ImportOpts || !actor) return null;
+
+  const entry = await getSpellMeta(uuidOrEntry);
+  if (!entry) return null;
+
+  const candidates = [];
+  if (entry._raw5e) candidates.push(entry._raw5e);
+  if (entry.name && entry.source) candidates.push({ name: entry.name, source: entry.source });
+  if (entry._uid) candidates.push(entry._uid);
+
+  for (const payload of candidates) {
+    try {
+      const summary = await pImportEntry(payload, new ImportOpts({ actor }));
+      const doc = summary?.imported?.[0]?.document;
+      if (isValidSpellDoc(doc)) return doc;
+    } catch (err) {
+      console.warn(`${MODULE_ID} | Plutonium pImportEntry attempt failed:`, err);
+    }
   }
 
   return null;
@@ -319,7 +406,6 @@ async function readQuickInsertSpells(pushSpell, partneredSet) {
   for (const item of allItems) {
     if (!item) continue;
 
-    // 1. Plutonium dynamic entry shape (_tag: "spell", _name, _uid, _source, _extras.level)
     if ((item._tag === "spell" || (item._page === "spells.html" && item._documentType === "Item")) && item._name) {
       const uid = item._uid || `${item._name}|${item._source || "PHB"}`;
       const src = item._source || (uid.includes("|") ? uid.split("|").pop().trim() : "Plutonium");
@@ -348,7 +434,6 @@ async function readQuickInsertSpells(pushSpell, partneredSet) {
       continue;
     }
 
-    // 2. Native Quick Insert compendium item shape (subType: "spell")
     if (item.subType === "spell" && item.name && item.uuid) {
       pushSpell({
         uuid: item.uuid,
